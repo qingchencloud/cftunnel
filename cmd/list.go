@@ -33,14 +33,10 @@ var listCmd = &cobra.Command{
 		if hasCloud {
 			fmt.Println("Cloud 路由:")
 			w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-			fmt.Fprintln(w, "名称\t域名\t服务\t鉴权")
-			fmt.Fprintln(w, "----\t----\t----\t----")
+			fmt.Fprintln(w, "名称\t域名\t服务\t鉴权\t状态")
+			fmt.Fprintln(w, "----\t----\t----\t----\t----")
 			for _, r := range cfg.Routes {
-				auth := "-"
-				if r.Auth != nil {
-					auth = "✓"
-				}
-				fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Name, r.Hostname, r.Service, auth)
+				fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Name, r.Hostname, r.Service, authMode(r.Auth), routeState(!r.Disabled))
 			}
 			w.Flush()
 		}

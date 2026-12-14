@@ -36,14 +36,16 @@ type RouteConfig struct {
 	ZoneID      string     `yaml:"zone_id"`
 	DNSRecordID string     `yaml:"dns_record_id"`
 	Auth        *AuthProxy `yaml:"auth,omitempty"`
+	Disabled    bool       `yaml:"disabled,omitempty"` // 旧配置未指定时仍启用
 }
 
 // AuthProxy 鉴权代理配置
 type AuthProxy struct {
-	Username  string `yaml:"username"`
-	Password  string `yaml:"password"`
-	SigningKey string `yaml:"signing_key,omitempty"`
-	CookieTTL int    `yaml:"cookie_ttl,omitempty"` // 秒，默认 86400
+	Username     string `yaml:"username,omitempty"`
+	Password     string `yaml:"password,omitempty"`
+	SigningKey   string `yaml:"signing_key,omitempty"`
+	CookieTTL    int    `yaml:"cookie_ttl,omitempty"`    // 秒，默认 86400
+	BearerSHA256 string `yaml:"bearer_sha256,omitempty"` // 与密码模式互斥，不保存 Bearer 原文
 }
 
 // CookieTTLOrDefault 返回 Cookie 有效期（秒），默认 86400
@@ -64,11 +66,11 @@ type RelayConfig struct {
 // RelayRule 中继穿透规则
 type RelayRule struct {
 	Name       string `yaml:"name"`
-	Proto      string `yaml:"proto"`                   // tcp/udp/http/https/stcp
-	LocalIP    string `yaml:"local_ip,omitempty"`       // 默认 127.0.0.1
+	Proto      string `yaml:"proto"`              // tcp/udp/http/https/stcp
+	LocalIP    string `yaml:"local_ip,omitempty"` // 默认 127.0.0.1
 	LocalPort  int    `yaml:"local_port"`
-	RemotePort int    `yaml:"remote_port,omitempty"`    // HTTP 模式可选
-	Domain     string `yaml:"domain,omitempty"`         // HTTP 模式用
+	RemotePort int    `yaml:"remote_port,omitempty"` // HTTP 模式可选
+	Domain     string `yaml:"domain,omitempty"`      // HTTP 模式用
 }
 
 type CloudflaredConfig struct {
@@ -118,12 +120,30 @@ func Path() string {
 }
 
 func Load() (*Config, error) {
+	cfg, err := loadFile()
+	if err != nil {
+		return nil, err
+	}
+	cfg.applyEnvOverrides()
+	return cfg, nil
+}
+
+// LoadForCloudEdit 将临时的环境变量凭据和待写回的配置分开。
+func LoadForCloudEdit() (*Config, AuthConfig, error) {
+	cfg, err := loadFile()
+	if err != nil {
+		return nil, AuthConfig{}, err
+	}
+	runtime := *cfg
+	runtime.applyEnvOverrides()
+	return cfg, runtime.Auth, nil
+}
+
+func loadFile() (*Config, error) {
 	data, err := os.ReadFile(Path())
 	if err != nil {
 		if os.IsNotExist(err) {
-			cfg := defaultConfig()
-			cfg.applyEnvOverrides()
-			return cfg, nil
+			return defaultConfig(), nil
 		}
 		return nil, err
 	}
@@ -139,7 +159,6 @@ func Load() (*Config, error) {
 			cfg.SelfUpdate.AutoCheck = true
 		}
 	}
-	cfg.applyEnvOverrides()
 	return &cfg, nil
 }
 
@@ -174,7 +193,20 @@ func (c *Config) Save() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(Path(), data, 0600)
+	// 运行中的鉴权网关也会读配置。先完整写入同目录临时文件，再替换旧文件。
+	tmp, err := os.CreateTemp(Dir(), ".config-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), Path())
 }
 
 func (c *Config) FindRoute(name string) *RouteConfig {

@@ -39,6 +39,8 @@ type RouteStatus struct {
 	Hostname string `json:"hostname"`
 	Service  string `json:"service"`
 	Auth     bool   `json:"auth"`
+	AuthMode string `json:"auth_mode"`
+	Enabled  bool   `json:"enabled"`
 }
 
 // RelayStatus Relay 模式状态
@@ -98,6 +100,8 @@ func buildStatus(cfg *config.Config) StatusOutput {
 				Hostname: r.Hostname,
 				Service:  r.Service,
 				Auth:     r.Auth != nil,
+				AuthMode: authMode(r.Auth),
+				Enabled:  !r.Disabled,
 			})
 		}
 		out.Cloud = cs
@@ -145,9 +149,9 @@ func printStatus(out StatusOutput) {
 		for _, r := range cs.Routes {
 			auth := ""
 			if r.Auth {
-				auth = " [鉴权]"
+				auth = " [" + r.AuthMode + "]"
 			}
-			fmt.Printf("    %s → %s%s\n", r.Hostname, r.Service, auth)
+			fmt.Printf("    %s [%s] %s → %s%s\n", r.Name, routeState(r.Enabled), r.Hostname, r.Service, auth)
 		}
 	}
 

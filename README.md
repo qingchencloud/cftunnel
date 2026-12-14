@@ -154,6 +154,14 @@ cftunnel quick 3000
 cftunnel quick 3000 --auth admin:secret123
 ```
 
+API 客户端可以改用 Bearer 鉴权：
+
+```bash
+cftunnel quick 3000 --bearer-file /path/to/token.txt
+```
+
+令牌文件包含一行高熵随机令牌。客户端通过 HTTPS 发送 `Authorization: Bearer <token>`；该令牌仅用于隧道鉴权，不会转发给源服务。也可用 `--bearer <token>`，但命令行参数可能被进程列表或历史记录保存，建议用文件。不要和 `--auth` 一起使用。
+
 > 适合临时分享和调试，Ctrl+C 退出后域名自动失效。
 
 需要把地址分享给手机或协作者时，直接加 `--share`：
@@ -187,6 +195,19 @@ cftunnel add myapp 3000 --domain app.example.com
 cftunnel up
 # 搞定！app.example.com → localhost:3000
 ```
+
+自有域名路由也支持 `--auth user:pass` 或 Bearer：
+
+```bash
+cftunnel add api 8080 --domain api.example.com --bearer-file /path/to/token.txt
+cftunnel down api   # 只停用 api，不删除路由或 DNS
+cftunnel up api     # 只重新启用 api
+cftunnel list
+```
+
+- 不带路由名的 `up` / `down` 仍启停整条隧道。
+- 单路由开关用于自有域名的 Cloud 路由，会持久化状态。停用后，新请求在 ingress 更新生效后返回 404；不会主动断开已有 WebSocket 等连接，也不重启 Cloud 隧道。
+- 带鉴权的自有域名路由需要由 `cftunnel up` 启动；旧的系统服务只运行 cloudflared，没有鉴权代理。如果已部署为系统服务，先停用或卸载旧服务，再用新版本运行 `cftunnel up`。鉴权代理不可用时，不会改为直连源站。此模式用于单个 cftunnel 管理的连接器；不要在同一隧道混用独立的 cloudflared 副本。
 
 ### 方式三：中继模式（全协议穿透）
 
@@ -269,12 +290,14 @@ docker compose up -d
 |------|------|
 | `cftunnel quick <端口>` | 免域名穿透，生成临时域名 |
 | `cftunnel quick <端口> --auth user:pass` | 免域名 + 密码保护 |
+| `cftunnel quick <端口> --bearer-file <文件>` | 免域名 + Bearer 鉴权 |
 | `cftunnel init` | 配置 Cloudflare 认证信息 |
 | `cftunnel create <名称>` | 创建 Tunnel |
 | `cftunnel add <名称> <端口> --domain <域名>` | 添加路由（自动创建 CNAME） |
 | `cftunnel remove <名称>` | 删除路由（自动清理 DNS） |
 | `cftunnel list` | 列出所有路由 |
-| `cftunnel up / down` | 启停 cloudflared |
+| `cftunnel up / down` | 启停整条 Cloud 隧道 |
+| `cftunnel up <名称> / down <名称>` | 启停单条 Cloud 路由，不删除 DNS |
 | `cftunnel status` | 查看隧道状态 |
 | `cftunnel logs [-f]` | 查看日志 |
 | `cftunnel install / uninstall` | 注册/卸载系统服务 |

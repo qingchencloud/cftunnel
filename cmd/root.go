@@ -17,7 +17,7 @@ var rootCmd = &cobra.Command{
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		checkWindowsVersion()
 		if config.Portable() {
-			fmt.Printf("[便携模式] 数据目录: %s\n", config.Dir())
+			fmt.Fprintf(os.Stderr, "[便携模式] 数据目录: %s\n", config.Dir())
 		}
 	},
 }

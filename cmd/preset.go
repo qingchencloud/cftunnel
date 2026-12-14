@@ -9,7 +9,6 @@ import (
 )
 
 var (
-	presetAuth  string
 	presetRelay bool
 	presetProto string
 	presetShare shareFlags
@@ -37,10 +36,10 @@ func init() {
 			if presetRelay && presetShare.enabled() {
 				return fmt.Errorf("Relay 场景暂不支持二维码或浏览器分享，请使用 cftunnel share <公网地址>")
 			}
-			return startQuick(item.Port, presetAuth, presetRelay, presetProto, presetShare)
+			return startQuick(cmd, item.Port, presetRelay, presetProto, presetShare)
 		},
 	}
-	presetCmd.Flags().StringVar(&presetAuth, "auth", "", "启用密码保护 (格式: 用户名:密码)")
+	bindAuthFlags(presetCmd)
 	presetCmd.Flags().BoolVar(&presetRelay, "relay", false, "使用中继模式（需先 relay init）")
 	presetCmd.Flags().StringVar(&presetProto, "proto", "tcp", "中继协议 (tcp/udp)，仅 --relay 时有效")
 	presetShare.bind(presetCmd)

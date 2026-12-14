@@ -3,8 +3,8 @@ package cmd
 import (
 	"fmt"
 	"os"
-	"strings"
 
+	"github.com/qingchencloud/cftunnel/internal/authproxy"
 	"github.com/qingchencloud/cftunnel/internal/daemon"
 	"github.com/qingchencloud/cftunnel/internal/quickshare"
 	"github.com/qingchencloud/cftunnel/internal/relay"
@@ -12,14 +12,13 @@ import (
 )
 
 var (
-	quickAuth  string
 	quickRelay bool
 	quickProto string
 	quickShare shareFlags
 )
 
 func init() {
-	quickCmd.Flags().StringVar(&quickAuth, "auth", "", "启用密码保护 (格式: 用户名:密码)")
+	bindAuthFlags(quickCmd)
 	quickCmd.Flags().BoolVar(&quickRelay, "relay", false, "使用中继模式穿透（需先 relay init）")
 	quickCmd.Flags().StringVar(&quickProto, "proto", "tcp", "中继协议 (tcp/udp)，仅 --relay 时有效")
 	quickShare.bind(quickCmd)
@@ -35,18 +34,18 @@ var quickCmd = &cobra.Command{
 		if quickRelay && quickShare.enabled() {
 			return fmt.Errorf("--qr/--telegram/--copy/--open/--share 目前仅支持 Cloud quick 模式；Relay 模式请使用 cftunnel share <公网地址>")
 		}
-		return startQuick(args[0], quickAuth, quickRelay, quickProto, quickShare)
+		return startQuick(cmd, args[0], quickRelay, quickProto, quickShare)
 	},
 }
 
-func startQuick(port, auth string, relayMode bool, proto string, flags shareFlags) error {
-	if relayMode && auth != "" {
-		return fmt.Errorf("--auth 仅支持 Cloud quick 模式；Relay 模式请在 relay init 中配置 token")
+func startQuick(cmd *cobra.Command, port string, relayMode bool, proto string, flags shareFlags) error {
+	auth, err := authFromFlags(cmd, relayMode)
+	if err != nil {
+		return err
 	}
-	var username, password string
-	if auth != "" {
-		var err error
-		username, password, err = parseAuth(auth)
+	var proxyConfig authproxy.Config
+	if auth != nil {
+		proxyConfig, err = authproxy.ForPort(port, *auth)
 		if err != nil {
 			return err
 		}
@@ -67,22 +66,8 @@ func startQuick(port, auth string, relayMode bool, proto string, flags shareFlag
 			presentShare(publicURL, flags)
 		}
 	}
-	if auth != "" {
-		return daemon.StartQuickWithAuthCallback(port, username, password, onURL)
+	if auth != nil {
+		return daemon.StartQuickWithProxyCallback(proxyConfig, onURL)
 	}
 	return daemon.StartQuickWithCallback(port, onURL)
-}
-
-// parseAuth 解析 "用户名:密码" 格式，密码部分允许包含冒号
-func parseAuth(s string) (string, string, error) {
-	idx := strings.Index(s, ":")
-	if idx < 0 {
-		return "", "", fmt.Errorf("--auth 格式错误，应为 用户名:密码")
-	}
-	user := s[:idx]
-	pass := s[idx+1:]
-	if user == "" || pass == "" {
-		return "", "", fmt.Errorf("--auth 用户名和密码不能为空")
-	}
-	return user, pass, nil
 }

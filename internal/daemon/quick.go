@@ -9,7 +9,6 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/qingchencloud/cftunnel/internal/authproxy"
 	"github.com/qingchencloud/cftunnel/internal/config"
@@ -34,6 +33,10 @@ func StartQuick(port string) error {
 // StartQuickWithCallback 启动免域名模式，并在首次拿到公网地址时调用回调。
 // 回调在 cloudflared 的输出协程中执行，适合展示二维码、复制地址等非阻塞操作。
 func StartQuickWithCallback(port string, onURL func(string)) error {
+	return runQuick("http://localhost:"+port, nil, onURL)
+}
+
+func runQuick(target string, proxyErrors <-chan error, onURL func(string)) error {
 	binPath, err := EnsureCloudflared()
 	if err != nil {
 		return err
@@ -45,7 +48,7 @@ func StartQuickWithCallback(port string, onURL func(string)) error {
 	// 显式指定空配置文件，防止 cloudflared 读取用户已有的 ~/.cloudflared/config.yml
 	// 避免残留的 tunnel: 字段触发 UUID 解析失败 (issue #13)
 	cfgPath := quickConfigPath()
-	cmd := exec.Command(binPath, "tunnel", "--config", cfgPath, "--url", "http://localhost:"+port)
+	cmd := exec.Command(binPath, "tunnel", "--config", cfgPath, "--url", target)
 
 	// 捕获 stderr 提取随机域名
 	stderr, err := cmd.StderrPipe()
@@ -64,11 +67,17 @@ func StartQuickWithCallback(port string, onURL func(string)) error {
 	// 捕获 Ctrl+C 优雅退出
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
 	select {
+	case <-proxyErrors:
+		// 鉴权代理异常退出时立即结束临时隧道，避免端口复用。
+		_ = cmd.Process.Kill()
+		<-done
+		return fmt.Errorf("鉴权代理已退出，临时隧道已关闭")
 	case <-sig:
 		stopChildProcess(cmd)
 		<-done
@@ -116,63 +125,23 @@ func StartQuickWithAuth(port, username, password string) error {
 
 // StartQuickWithAuthCallback 是带鉴权代理的 quick 模式，并支持公网地址回调。
 func StartQuickWithAuthCallback(port, username, password string, onURL func(string)) error {
-	binPath, err := EnsureCloudflared()
-	if err != nil {
-		return err
-	}
-	if Running() {
-		return fmt.Errorf("cloudflared 已在运行，请先执行 cftunnel down")
-	}
+	return StartQuickWithProxyCallback(authproxy.Config{
+		Username: username, Password: password, TargetPort: port, SigningKey: authproxy.RandomKey(),
+	}, onURL)
+}
 
-	// 启动鉴权代理
-	proxy, err := authproxy.New(authproxy.Config{
-		Username:   username,
-		Password:   password,
-		TargetPort: port,
-		SigningKey: authproxy.RandomKey(),
-		CookieTTL:  24 * time.Hour,
-	})
+// StartQuickWithProxyCallback 将 cloudflared 绑定到代理的具体 IPv4 回环地址。
+func StartQuickWithProxyCallback(cfg authproxy.Config, onURL func(string)) error {
+	proxy, err := authproxy.New(cfg)
 	if err != nil {
-		return fmt.Errorf("启动鉴权代理失败: %w", err)
-	}
-	if err := proxy.Start(); err != nil {
 		return fmt.Errorf("启动鉴权代理失败: %w", err)
 	}
 	defer proxy.Stop()
-
-	proxyPort := fmt.Sprintf("%d", proxy.ListenPort())
-	fmt.Printf("鉴权代理已启动 127.0.0.1:%s → 127.0.0.1:%s\n", proxyPort, port)
-
-	// cloudflared 指向代理端口（同样隔离配置文件）
-	cfgPath := quickConfigPath()
-	cmd := exec.Command(binPath, "tunnel", "--config", cfgPath, "--url", "http://localhost:"+proxyPort)
-
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return err
-	}
-	cmd.Stdout = os.Stdout
-
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动 cloudflared 失败: %w", err)
+	if err := proxy.Start(); err != nil {
+		return fmt.Errorf("启动鉴权代理失败: %w", err)
 	}
 
-	go scanForURL(stderr, onURL)
-
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-
-	select {
-	case <-sig:
-		stopChildProcess(cmd)
-		<-done
-	case err := <-done:
-		if err != nil {
-			return fmt.Errorf("cloudflared 异常退出: %w", err)
-		}
-	}
-	return nil
+	target := fmt.Sprintf("http://127.0.0.1:%d", proxy.ListenPort())
+	fmt.Printf("鉴权代理已启动 %s → 127.0.0.1:%s\n", target, cfg.TargetPort)
+	return runQuick(target, proxy.Errors(), onURL)
 }

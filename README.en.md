@@ -154,6 +154,14 @@ Add `--auth` when you need password protection:
 cftunnel quick 3000 --auth admin:secret123
 ```
 
+For API clients, use a one-line file containing a high-entropy random token:
+
+```bash
+cftunnel quick 3000 --bearer-file /path/to/token.txt
+```
+
+Send `Authorization: Bearer <token>` over HTTPS. The proxy uses this credential for tunnel authentication and does not forward it to the origin. The alternative `--bearer <token>` may expose the token through process listings or shell history, so prefer the file option. Do not combine Bearer with `--auth`.
+
 The random URL is temporary and expires when you press Ctrl+C.
 
 Share the generated address with a phone or collaborator in one step:
@@ -188,6 +196,19 @@ cftunnel add myapp 3000 --domain app.example.com
 cftunnel up
 # app.example.com → localhost:3000
 ```
+
+Named Cloud routes also support `--auth user:pass` or Bearer:
+
+```bash
+cftunnel add api 8080 --domain api.example.com --bearer-file /path/to/token.txt
+cftunnel down api   # Disable just this route, without deleting its DNS
+cftunnel up api     # Re-enable just this route
+cftunnel list
+```
+
+- Omit the name to start or stop the complete Cloud tunnel as before.
+- A named route's state persists. New requests to a disabled route get a 404 after ingress propagation. The command does not restart the tunnel or forcibly close existing connections such as WebSockets.
+- Protected named routes need the gateway managed by `cftunnel up`. If you previously installed a cloudflared-only system service, stop or uninstall it before starting the new version. If the gateway is unavailable, protected routes are not repointed directly to their origins. Use a single connector managed by cftunnel for this mode, not independent replicas of the same tunnel.
 
 ### Option 3: Relay mode (all protocols)
 
@@ -261,12 +282,14 @@ Open port 7000 and the ports used by your tunnels in the server firewall.
 |------|------|
 | `cftunnel quick <port>` | Quick tunnel with a temporary domain |
 | `cftunnel quick <port> --auth user:pass` | Quick tunnel with password protection |
+| `cftunnel quick <port> --bearer-file <file>` | Quick tunnel with Bearer authentication |
 | `cftunnel init` | Configure Cloudflare authentication |
 | `cftunnel create <name>` | Create a named Tunnel |
 | `cftunnel add <name> <port> --domain <domain>` | Add a route and create its CNAME |
 | `cftunnel remove <name>` | Remove a route and clean up DNS |
 | `cftunnel list` | List all routes |
-| `cftunnel up / down` | Start or stop cloudflared |
+| `cftunnel up / down` | Start or stop the whole Cloud tunnel |
+| `cftunnel up <name> / down <name>` | Enable or disable one Cloud route without changing DNS |
 | `cftunnel status` | Show tunnel status |
 | `cftunnel logs [-f]` | View logs |
 | `cftunnel install / uninstall` | Register or remove the system service |

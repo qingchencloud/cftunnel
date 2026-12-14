@@ -30,6 +30,9 @@ var diagnoseCmd = &cobra.Command{
 
 		var routes []daemon.RouteInput
 		for _, r := range cfg.Routes {
+			if r.Disabled {
+				continue
+			}
 			routes = append(routes, daemon.RouteInput{
 				Name:     r.Name,
 				Hostname: r.Hostname,

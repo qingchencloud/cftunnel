@@ -3,7 +3,6 @@ package daemon
 import (
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -16,31 +15,11 @@ func pidFilePath() string {
 	return filepath.Join(config.Dir(), "cloudflared.pid")
 }
 
-// Start 启动 cloudflared（token 模式）
-func Start(token string) error {
-	binPath, err := EnsureCloudflared()
-	if err != nil {
-		return err
-	}
-	if Running() {
-		return fmt.Errorf("cloudflared 已在运行")
-	}
-
-	cmd := exec.Command(binPath, "tunnel", "--protocol", "http2", "run", "--token", token)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		return fmt.Errorf("启动 cloudflared 失败: %w", err)
-	}
-
-	os.MkdirAll(config.Dir(), 0700)
-	os.WriteFile(pidFilePath(), []byte(strconv.Itoa(cmd.Process.Pid)), 0600)
-	fmt.Printf("cloudflared 已启动 (PID: %d)\n", cmd.Process.Pid)
-	return nil
-}
-
 // Stop 停止 cloudflared
 func Stop() error {
+	if state, ok := CloudRuntime(); ok {
+		return stopManagedCloud(state)
+	}
 	pid, err := readPID()
 	if err != nil {
 		return fmt.Errorf("未找到运行中的 cloudflared")
@@ -55,6 +34,9 @@ func Stop() error {
 
 // Running 检查 cloudflared 是否在运行
 func Running() bool {
+	if _, ok := CloudRuntime(); ok {
+		return true
+	}
 	pid, err := readPID()
 	if err != nil {
 		return false
@@ -64,6 +46,9 @@ func Running() bool {
 
 // PID 返回当前运行的 PID
 func PID() int {
+	if state, ok := CloudRuntime(); ok {
+		return state.CloudflaredPID
+	}
 	pid, _ := readPID()
 	return pid
 }
